@@ -3,15 +3,20 @@ const cors = require("cors");
 const fetch = require("node-fetch");
 const http = require("http");
 const { Server } = require("socket.io");
-const db = require("./database"); // Make sure database.js is in the same folder
+const db = require("./database"); // your database.js
 
 const app = express();
-app.use(cors());
+app.use(cors({ origin: "*" }));
 app.use(express.json());
 
 const server = http.createServer(app);
+
 const io = new Server(server, {
-  cors: { origin: "*" } // allow connections from your Flutter app
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
 });
 
 // Translate function using LibreTranslate
@@ -24,7 +29,7 @@ async function translateText(text, targetLang) {
         q: text,
         source: "en",
         target: targetLang,
-        format: "text"
+        format: "text",
       }),
     });
     const data = await res.json();
@@ -35,7 +40,7 @@ async function translateText(text, targetLang) {
   }
 }
 
-// HTTP route for testing
+// Test route
 app.get("/", (req, res) => {
   res.send("Server is running!");
 });
@@ -44,35 +49,32 @@ app.get("/", (req, res) => {
 io.on("connection", (socket) => {
   console.log("New client connected:", socket.id);
 
-  // Send existing messages on connect
+  // Send existing messages
   db.all("SELECT * FROM messages ORDER BY id ASC", [], (err, rows) => {
     if (!err) socket.emit("chatHistory", rows);
   });
 
   // Handle new messages
-  socket.on("sendMessage", async ({ text, targetLang, sender, receiver }) => {
-    if (!text || !targetLang || !sender || !receiver) return;
+  socket.on("sendMessage", async ({ text, targetLang }) => {
+    if (!text || !targetLang) return;
 
     const translated = await translateText(text, targetLang);
 
-    // Save to DB
     db.run(
-      "INSERT INTO messages (sender, receiver, original, translated) VALUES (?, ?, ?, ?)",
-      [sender, receiver, text, translated],
+      "INSERT INTO messages (text, translated, targetLang) VALUES (?, ?, ?)",
+      [text, translated, targetLang],
       function (err) {
         if (err) return console.error(err);
 
         const message = {
           id: this.lastID,
-          sender,
-          receiver,
-          original: text,
+          text,
           translated,
-          timestamp: new Date().toISOString()
+          targetLang,
+          createdAt: new Date().toISOString(),
         };
 
-        // Broadcast to all clients
-        io.emit("newMessage", message);
+        io.emit("newMessage", message); // broadcast
       }
     );
   });
